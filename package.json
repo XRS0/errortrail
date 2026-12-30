@@ -1,7 +1,7 @@
 {
   "name": "@xrs0/errortrail",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An accessible React error summary that routes focus into unmounted form sections.",
   "type": "module",
   "main": "./dist/index.js",

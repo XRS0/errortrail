@@ -7,7 +7,7 @@ import '@fontsource/dm-sans/latin-500.css'
 import '@fontsource/dm-sans/latin-700.css'
 import '@fontsource/source-serif-4/latin-400.css'
 import '@fontsource/source-serif-4/latin-400-italic.css'
-import { ErrorTrail, useErrorTrail } from '../src'
+import { ErrorTrail, useErrorTrail, type TrailIssue } from '../src'
 import '../src/style.css'
 import './app.css'
 
@@ -26,12 +26,16 @@ type Field = keyof typeof original
 type Tab = typeof tabs[number]
 
 function validate(data: typeof original) {
-  const issues = []
-  if (!data.zip.trim()) issues.push({
-    id: 'zip', label: fields.zip, path: ['Shipping', 'Delivery address'], message: 'ZIP code is required',
+  const issues: TrailIssue[] = []
+  const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+  if (data.email && !email.test(data.email)) issues.push({
+    id: 'email', label: fields.email, path: ['Profile'], message: 'Enter a valid contact email',
   })
-  if (!data.invoice.trim()) issues.push({
-    id: 'invoice', label: fields.invoice, path: ['Billing'], message: 'Billing email is required',
+  if (!/^\d{5}(-\d{4})?$/.test(data.zip.trim())) issues.push({
+    id: 'zip', label: fields.zip, path: ['Shipping', 'Delivery address'], message: data.zip.trim() ? 'Use 5 digits or ZIP+4' : 'ZIP code is required',
+  })
+  if (!email.test(data.invoice)) issues.push({
+    id: 'invoice', label: fields.invoice, path: ['Billing'], message: data.invoice.trim() ? 'Enter a valid billing email' : 'Billing email is required',
   })
   return issues
 }
@@ -56,7 +60,7 @@ function App() {
     e.preventDefault()
     setSubmitted(true)
     if (validate(data).length) trail.focusSummary()
-    else setSaved(true)
+    else { trail.cancel(); setSaved(true) }
   }
   function reset() {
     trail.cancel()
@@ -114,23 +118,29 @@ function App() {
           <div className="label"><ArrowDownRight size={17} />Interactive example</div>
           <h1>Find the<br/><em>missing</em> fields.</h1>
           <p>{!submitted ? 'Save this draft. Two empty fields are hidden in other tabs, one inside a closed section.'
-            : errors.length ? 'Select an error to open its tab, reveal the right section and focus the field.'
+            : errors.length ? 'Use ↑ or ↓ to pick a field in the list. Press Enter to open its section and start typing.'
             : saved ? 'Both sections are complete. Reset the example to try the keyboard flow.'
             : 'Both fields are filled in. Save the draft to finish.'}</p>
-          <ErrorTrail trail={trail} title={errors.length === 1 ? 'One field left' : 'Two fields need attention'} />
+          <ErrorTrail trail={trail} showPath title={errors.length === 1 ? 'One field left' : errors.length + ' fields need attention'} />
           {submitted && !errors.length && <div role="status" className="done">
             <Check size={18}/>{saved ? 'Draft saved in this demo' : 'Ready to save'}
           </div>}
         </aside>
         <form onSubmit={save} noValidate autoComplete="off">
-          <h2>Account details</h2>
+          <div className="form-heading">
+            <h2>Account details</h2>
+            <span className="meter" aria-live="polite">
+              {submitted && !errors.length && <Check size={16} />}
+              {!submitted ? 'Draft' : errors.length ? errors.length + (errors.length === 1 ? ' issue' : ' issues') : saved ? 'Saved' : 'Complete'}
+            </span>
+          </div>
           <div className="tabs" role="tablist" aria-label="Account details">
             {tabs.map((name, i) => <button key={name} type="button"
               ref={node => { tabsRef.current[i] = node }}
               role="tab" id={'tab-' + name} aria-selected={tab === name}
               aria-controls={'panel-' + name} tabIndex={tab === name ? 0 : -1}
               onClick={() => switchTab(name)} onKeyDown={e => keyNav(e, i)}>
-              {name}{errors.some(e => e.path[0] === name) && <span aria-label="has errors" className="dot"/>}
+              {name}{errors.some(e => e.path[0] === name) && <span role="img" aria-label="has errors" className="dot"/>}
             </button>)}
           </div>
           {tabs.map(name => <div key={name} role="tabpanel" hidden={tab !== name}
@@ -161,7 +171,11 @@ function App() {
             )}
           </div>)}
           <div className="actions">
-            <span>{saved ? 'Changes saved' : 'Local demo only'}</span>
+            {errors.length ? (
+              <button type="button" className="jump" onClick={trail.next}>
+                {errors.length === 1 ? 'Go to field' : 'Next field'} <ArrowDownRight size={16} />
+              </button>
+            ) : <span>{saved ? 'Changes saved' : 'Local demo only'}</span>}
             <button className="save" type="submit">Save <ArrowRight size={17} /></button>
           </div>
         </form>

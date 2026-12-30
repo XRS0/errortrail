@@ -12,11 +12,19 @@ export type TrailIssue = {
 }
 
 export type TrailOptions = {
+  /** Milliseconds allowed for revealing and focusing a field. Zero disables the deadline. */
+  timeoutMs?: number
   errors: readonly TrailIssue[]
   reveal: (path: readonly string[], signal: AbortSignal) => void | Promise<void>
 }
 
 export type TrailController = {
+  activeId: string | null
+  activeIndex: number
+  next: () => void
+  previous: () => void
+  first: () => void
+  last: () => void
   errors: readonly TrailIssue[]
   registerTarget: (id: string) => (node: HTMLElement | null) => void
   focusSummary: () => void
@@ -38,11 +46,16 @@ function focusNode(node: HTMLElement | undefined) {
   return true
 }
 
-export function useErrorTrail({ errors, reveal }: TrailOptions): TrailController {
+export function useErrorTrail({ errors, reveal, timeoutMs = 8000 }: TrailOptions): TrailController {
   const targets = useRef(new Map<string, HTMLElement>())
   const bindings = useRef(new Map<string, (element: HTMLElement | null) => void>())
   const summary = useRef<HTMLElement | null>(null)
   const navigation = useRef<AbortController | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // Keep the order at the last jump so correcting a field does not skip its successor.
+  const [anchor, setAnchor] = useState<{ id: string, order: string[] } | null>(null)
+  const activeIndex = errors.findIndex(issue => issue.id === anchor?.id)
+  const activeId = errors[activeIndex]?.id ?? null
   const [waitingFor, setWaiting] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [toSummary, setToSummary] = useState(false)
@@ -69,6 +82,8 @@ export function useErrorTrail({ errors, reveal }: TrailOptions): TrailController
   }, [])
 
   const cancel = useCallback(() => {
+    clearTimeout(timer.current)
+    setAnchor(null)
     navigation.current?.abort()
     navigation.current = null
     setWaiting(null)
@@ -84,9 +99,17 @@ export function useErrorTrail({ errors, reveal }: TrailOptions): TrailController
 
   async function goTo(issue: TrailIssue) {
     cancel()
+    setAnchor({ id: issue.id, order: errors.map(item => item.id) })
     const task = new AbortController()
     navigation.current = task
     setWaiting(issue.id)
+    if (timeoutMs > 0) {
+      timer.current = setTimeout(() => {
+        if (navigation.current !== task) return
+        cancel()
+        setFailure('Could not focus ' + issue.label + ' in time. Select the field to try again.')
+      }, timeoutMs)
+    }
     try {
       await reveal(issue.path, task.signal)
       if (!task.signal.aborted) setReady(true)
@@ -98,13 +121,39 @@ export function useErrorTrail({ errors, reveal }: TrailOptions): TrailController
     }
   }
 
-  useCommit(() => () => navigation.current?.abort(), [])
+  function jump(index: number) {
+    if (errors[index]) void goTo(errors[index])
+  }
+
+  function move(direction: 1 | -1) {
+    if (!errors.length) return
+    if (activeIndex >= 0) return jump((activeIndex + direction + errors.length) % errors.length)
+    if (anchor) {
+      const current = new Map(errors.map((issue, i) => [issue.id, i]))
+      const { order, id } = anchor
+      const start = order.indexOf(id)
+      for (let step = 1; step < order.length; step++) {
+        const index = current.get(order[(start + step * direction + order.length) % order.length])
+        if (index !== undefined) return jump(index)
+      }
+    }
+    jump(direction === 1 ? 0 : errors.length - 1)
+  }
+
+  useCommit(() => () => {
+    clearTimeout(timer.current)
+    navigation.current?.abort()
+  }, [])
   useCommit(() => {
     if (toSummary) {
       const first = summary.current?.querySelector<HTMLElement>('[data-et-jump]')
       if (first) focusNode(first)
       else if (summary.current) focusNode(summary.current)
       setToSummary(false)
+      return
+    }
+    if (!errors.length && (anchor || failure)) {
+      cancel()
       return
     }
     if (waitingFor === null) return
@@ -114,8 +163,11 @@ export function useErrorTrail({ errors, reveal }: TrailOptions): TrailController
     }
     if (!ready) return
 
+    const task = navigation.current
     const focus = () => {
-      if (navigation.current && focusNode(targets.current.get(waitingFor))) {
+      if (task && task === navigation.current && !task.signal.aborted && focusNode(targets.current.get(waitingFor))) {
+        if (navigation.current !== task) return false
+        clearTimeout(timer.current)
         navigation.current = null
         setReady(false)
         setWaiting(null)
@@ -138,30 +190,72 @@ export function useErrorTrail({ errors, reveal }: TrailOptions): TrailController
     return () => observer.disconnect()
   })
 
-  return { errors, registerTarget, goTo, cancel, waitingFor, failure, focusSummary, summaryRef }
+  return {
+    errors, registerTarget, goTo, cancel, waitingFor, failure, focusSummary, summaryRef,
+    activeId, activeIndex, first: () => jump(0), last: () => jump(errors.length - 1),
+    next: () => move(1), previous: () => move(-1),
+  }
 }
 
-export function ErrorTrail({ trail, title = 'Check these fields' }: {
+function Arrow({ direction }: { direction: 'up' | 'down' | 'out' }) {
+  const paths = { up: 'M6 12l6-6 6 6M12 6v13', down: 'M6 12l6 6 6-6M12 18V5', out: 'M5 19 18 6M6 6h12v12' }
+  return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d={paths[direction]} />
+  </svg>
+}
+
+export function ErrorTrail({ trail, title = 'Check these fields', showPath = false }: {
   trail: TrailController
   title?: string
+  showPath?: boolean
 }) {
   const heading = useId()
   if (!trail.errors.length && !trail.failure) return null
   return (
     <section ref={trail.summaryRef} className="et-summary" aria-labelledby={heading} tabIndex={-1}>
-      <h2 id={heading}>{title}</h2>
+      <div className="et-heading">
+        <h2 id={heading} aria-live="polite">{title}</h2>
+        {trail.errors.length > 1 && <div className="et-nav">
+          <button type="button" aria-label="Previous error" title="Previous error" onClick={trail.previous}>
+            <Arrow direction="up" />
+          </button>
+          <button type="button" aria-label="Next error" title="Next error" onClick={trail.next}>
+            <Arrow direction="down" />
+          </button>
+        </div>}
+      </div>
       <ol>
-        {trail.errors.map(error => (
+        {trail.errors.map((error, index) => (
           <li key={error.id}>
-            <button type="button" data-et-jump aria-label={error.message}
+            <button type="button" data-et-jump aria-current={error.id === trail.activeId || undefined}
+              onKeyDown={event => {
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                const count = trail.errors.length
+                let target
+                switch (event.key) {
+                  case 'ArrowDown': target = (index + 1) % count; break
+                  case 'ArrowUp': target = (index + count - 1) % count; break
+                  case 'Home': target = 0; break
+                  case 'End': target = count - 1; break
+                  default: return
+                }
+                event.preventDefault()
+                const list = event.currentTarget.closest('ol')
+                list?.querySelectorAll<HTMLButtonElement>('[data-et-jump]')[target]?.focus()
+              }}
               onClick={() => trail.goTo(error)}>
-              {error.message}<span aria-hidden="true">↗</span>
+              <span>
+                {showPath && error.path.length > 0 && <span className="et-path">{error.path.join(' / ')}</span>}
+                <span className="et-message">{error.message}</span>
+              </span>
+              <Arrow direction="out" />
             </button>
           </li>
         ))}
       </ol>
       {trail.failure && <p role="alert">{trail.failure}</p>}
-      {trail.waitingFor && <div className="et-pending" role="status">
+      {trail.waitingFor !== null && <div className="et-pending" role="status">
         Opening {trail.errors.find(e => e.id === trail.waitingFor)?.label}…
         <button type="button" onClick={trail.cancel}>Cancel</button>
       </div>}
