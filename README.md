@@ -2,7 +2,7 @@
 
 <h3 align="center">Take users straight to the invalid field.</h3>
 
-<p align="center"><strong><a href="https://xrs0.github.io/errortrail/">Live demo</a></strong> &nbsp; · &nbsp; <a href="#install">Install</a> &nbsp; · &nbsp; <a href="docs/recipes.md">Recipes</a> &nbsp; · &nbsp; <a href="demo/main.tsx">Example app</a> &nbsp; · &nbsp; <a href="https://github.com/XRS0/errortrail/releases/tag/v0.2.0">v0.2.0</a></p>
+<p align="center"><strong><a href="https://xrs0.github.io/errortrail/">Live demo</a></strong> &nbsp; · &nbsp; <a href="https://github.com/XRS0/errortrail/releases/download/v0.2.0/errortrail.html">Offline HTML</a> &nbsp; · &nbsp; <a href="#install">Install</a> &nbsp; · &nbsp; <a href="docs/recipes.md">Recipes</a> &nbsp; · &nbsp; <a href="demo/main.tsx">Example app</a> &nbsp; · &nbsp; <a href="https://github.com/XRS0/errortrail/releases/tag/v0.2.0">v0.2.0</a></p>
 
 A React validation summary can lead to a field inside a hidden tab or a collapsed section. ErrorTrail waits for the input to mount, then moves focus to it.
 
